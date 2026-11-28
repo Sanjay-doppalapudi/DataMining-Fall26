@@ -1,0 +1,52 @@
+{
+  "args": {
+    "data_dir": "data/GDP500",
+    "label": "progression_md",
+    "model": "efficientnet_b0",
+    "img_size": 224,
+    "epochs": 40,
+    "patience": 10,
+    "batch_size": 16,
+    "lr": 0.0001,
+    "weight_decay": 0.01,
+    "dropout": 0.2,
+    "folds": 5,
+    "val_frac": 0.15,
+    "seed": 42,
+    "workers": 2,
+    "out_root": "results",
+    "save_models": false,
+    "out_dir": "results/progression_md_efficientnet_b0_s42"
+  },
+  "pooled_oof": {
+    "auc": 0.5352372408293461,
+    "sensitivity": 0.4318181818181818,
+    "specificity": 0.6140350877192983,
+    "auc_asian": 0.5857142857142857,
+    "n_asian": 47,
+    "npos_asian": 5,
+    "auc_black": 0.5291750503018109,
+    "n_black": 78,
+    "npos_black": 7,
+    "auc_white": 0.5276056851311953,
+    "n_white": 375,
+    "npos_white": 32
+  },
+  "fold_mean": {
+    "auc": 0.5449021739130435,
+    "sensitivity": 0.41500000000000004,
+    "specificity": 0.6127536231884058,
+    "auc_asian": 0.5666666666666667,
+    "auc_black": 0.5885714285714286,
+    "auc_white": 0.5338225145130516
+  },
+  "fold_std": {
+    "auc": 0.022114134384035526,
+    "sensitivity": 0.1764227876437735,
+    "specificity": 0.14614798124102374,
+    "auc_asian": 0.3214610261882841,
+    "auc_black": 0.13340134319918576,
+    "auc_white": 0.06434475513767403
+  },
+  "minutes": 3.3704856355985005
+}

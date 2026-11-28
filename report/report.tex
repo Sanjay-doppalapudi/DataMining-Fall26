@@ -1,0 +1,195 @@
+% CSCE566 Final Project report draft. Move the sections into the course template if it differs.
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,hyperref,siunitx}
+% Figures live in figures/ next to this file (Overleaf upload); ../report_assets/ works in the repo.
+\graphicspath{{figures/}{./}{../report_assets/}}
+\setlength{\columnsep}{0.25in}
+
+\title{Glaucoma Progression Prediction from Retinal Nerve Fiber Layer Thickness Maps:\\
+A Benchmark of CNNs and Vision Transformers on GDP500}
+\author{Sanjay Doppalapudi \\ CSCE566, University of Louisiana at Lafayette \\
+Code: \url{https://github.com/Sanjay-doppalapudi/DataMining-Fall26}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Glaucoma is the leading cause of irreversible blindness worldwide~\cite{tham2014global}. Its damage, the loss of
+retinal ganglion cells and their axons, cannot be reversed, so the clinical goal is to identify eyes that will
+progress early enough to escalate treatment. Progression is defined functionally from a series of visual field
+(VF) tests, e.g.\ a mean deviation (MD) slope below $-1$\,dB/year~\cite{luo2023harvard}. Establishing such a
+slope requires years of repeated, noisy, effortful VF exams. Optical coherence tomography (OCT), in contrast, is
+fast and objective and yields a 2D retinal nerve fiber layer thickness (RNFLT) map around the optic disc. If a
+single baseline RNFLT map could flag eyes at high risk of future VF progression, follow-up could be prioritised
+for those patients.
+
+We study this task on GDP500, a 500-patient subset of the Harvard Glaucoma Detection and Progression
+dataset~\cite{luo2023harvard}: given a baseline RNFLT map, predict whether the eye will later meet the MD-based
+(and, as a secondary label, VFI-based) progression criterion. Although the problem statement says ``detect glaucoma'', the
+GDP500 release contains no glaucoma diagnosis label, only the two progression labels, so we treat the task as
+progression forecasting, as the problem title specifies. The problem is hard for three reasons:
+(i) only ${\sim}9\%$ of eyes progress (44/500), (ii) the data set is small for deep learning, and (iii) maps of
+progressing and stable eyes can look very similar~\cite{luo2023harvard}. Because models that work well on
+average can underperform for under-represented groups, we also report AUC separately for Asian, Black and White
+patients. Our contributions: (1) a leakage-free 5-fold cross-validation protocol with race-and-label stratified
+folds and validation-only threshold selection; (2) a benchmark of four ImageNet-pretrained architectures
+(ResNet-18, EfficientNet-B0, DenseNet-121, ViT-S/16) with a hyperparameter search and multi-seed evaluation;
+(3) an analysis of per-group performance and of how much of the observed variation is attributable to noise.
+
+\section{Related Work}
+\textbf{Deep learning on OCT for glaucoma.} CNNs applied to OCT-derived data detect existing glaucoma with high
+accuracy, and RNFL features extracted from OCT have been shown to carry information about future
+progression~\cite{christopher2018rnfl}. Forecasting progression remains much less studied than detection, largely
+because it requires longitudinal VF follow-up to label each eye.
+\textbf{Harvard-GDP.} Luo et al.~\cite{luo2023harvard} released Harvard-GDP, the first public glaucoma progression
+forecasting dataset (RNFLT maps, VF tests and six progression labels), and benchmarked supervised and
+semi-supervised models, proposing a pseudo-supervisor semi-supervised method to address label scarcity.
+\textbf{Backbones.} We benchmark standard image classifiers: residual networks~\cite{he2016deep}, densely connected
+networks~\cite{huang2017densely}, compound-scaled EfficientNets~\cite{tan2019efficientnet}, and the Vision
+Transformer~\cite{dosovitskiy2021image}, all pretrained on ImageNet~\cite{deng2009imagenet} via
+\texttt{timm}~\cite{wightman2019timm}. Transfer from natural images is the usual remedy when medical datasets are
+small.
+
+\section{Method}
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.95\textwidth]{method_pipeline.png}
+  \caption{Left: example RNFLT maps (white: optic cup and rim, where no RNFLT is measured). Right: pipeline. A pretrained backbone with
+  a single-logit head is fine-tuned with class-weighted BCE; the decision threshold is chosen on held-out
+  validation data only.}
+  \label{fig:method}
+\end{figure*}
+\textbf{Input.} Each sample is a $225\times225$ RNFLT map (\si{\micro\metre}). The values $-1$ and $-2$ mark the optic disc
+rim and cup, where no RNFLT is measured; they are set to 0; thickness is divided by 350\,\si{\micro\metre}, the device's
+range~\cite{luo2023harvard}, and clipped to $[0,1]$. The map is resized to $224\times224$, replicated to three
+channels and ImageNet-normalised so that pretrained weights apply directly.
+\textbf{Augmentation.} Random horizontal flips (right and left eyes are approximately mirror images), rotations of
+$\pm10^\circ$, and $\pm5\%$ translation and zoom. Intensities are not altered because absolute thickness is the
+clinical signal.
+\textbf{Models.} ResNet-18 (11M parameters), EfficientNet-B0 (4M), DenseNet-121 (7M) and ViT-S/16 (22M), each
+with its classifier replaced by a single linear output (Fig.~\ref{fig:method}). Dropout 0.2 before the head.
+\textbf{Loss and optimisation.} Binary cross-entropy with \texttt{pos\_weight}$=N_{neg}/N_{pos}\approx10$ to
+counter class imbalance; AdamW (weight decay 0.01), one-cycle learning-rate schedule, batch size 16, mixed
+precision, at most 40 epochs with early stopping (patience 10) on validation AUC.
+\textbf{Thresholding.} Sensitivity and specificity require a hard decision. We choose the threshold that maximises
+Youden's $J=\text{sens}+\text{spec}-1$ on the validation split and apply it unchanged to the test fold.
+
+\section{Experiments}
+\textbf{Data.} GDP500: 500 patients (375 White, 78 Black, 47 Asian), one RNFLT map each. MD-progression
+positives: 44 (Asian 5, Black 7, White 32); VFI-progression positives: 43 (6, 8, 29).
+\textbf{Protocol.} 5-fold cross-validation stratified on label$\times$race. Within each training fold, a stratified
+15\% validation split is used for early stopping and threshold selection; the test fold is used only for
+evaluation. Metrics are computed on the pooled out-of-fold predictions (each patient scored once by a model that
+never saw it): overall AUC, sensitivity, specificity, and AUC within each racial group.
+\textbf{Hyperparameter selection.} For each backbone we searched learning rates $\{10^{-4},3\cdot10^{-4},10^{-3}\}$
+($\{3\cdot10^{-5},10^{-4},3\cdot10^{-4}\}$ for ViT) with seed 42 and kept the one with the highest mean
+\emph{validation} AUC, never the test AUC. The selected configuration was then re-run with three new seeds,
+which also reshuffle the folds; we report mean\,$\pm$\,std over these seeds.
+
+\textbf{Non-deep baselines and sanity check.} To calibrate the deep models we also fit $L_2$-regularised,
+class-balanced logistic regression under the identical CV protocol on (a) age alone and (b) age plus mean RNFLT
+in a $5\times5$ grid of regions and globally (27 features). To verify that the training pipeline itself is
+sound, we trained ResNet-18 on a substitute target that is known to be visible in the maps (global mean RNFLT
+above the median): it reaches $0.968\pm0.017$ AUC, so low progression AUCs are not caused by a pipeline error.
+
+\begin{table*}[t]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Pooled out-of-fold results, mean\,$\pm$\,std over 3 seeds (each seed re-shuffles the 5 folds).
+Sens./Spec.\ use thresholds chosen on validation data only. Positives per group (MD/VFI): Asian 5/6,
+Black 7/8, White 32/29, so per-group AUCs, especially for Asian patients, rest on very few positive cases. LogReg: logistic regression;
+``age + RNFLT'' uses age and mean thickness in 25 regions plus the global mean.}
+\label{tab:results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+Label & Model & AUC & Sens. & Spec. & AUC Asian & AUC Black & AUC White \\
+\midrule
+MD  & ResNet-18        & 0.559\,$\pm$\,0.021 & 0.492\,$\pm$\,0.112 & 0.656\,$\pm$\,0.137 & 0.630\,$\pm$\,0.026 & 0.573\,$\pm$\,0.045 & 0.544\,$\pm$\,0.018 \\
+    & EfficientNet-B0  & \textbf{0.578}\,$\pm$\,0.006 & 0.439\,$\pm$\,0.052 & 0.648\,$\pm$\,0.024 & 0.602\,$\pm$\,0.146 & 0.551\,$\pm$\,0.066 & 0.578\,$\pm$\,0.040 \\
+    & DenseNet-121     & 0.575\,$\pm$\,0.017 & 0.409\,$\pm$\,0.099 & 0.659\,$\pm$\,0.088 & 0.646\,$\pm$\,0.050 & 0.547\,$\pm$\,0.049 & 0.572\,$\pm$\,0.038 \\
+    & ViT-S/16         & 0.541\,$\pm$\,0.040 & 0.500\,$\pm$\,0.099 & 0.669\,$\pm$\,0.085 & 0.589\,$\pm$\,0.056 & 0.460\,$\pm$\,0.048 & 0.552\,$\pm$\,0.052 \\
+    & LogReg: age      & 0.606\,$\pm$\,0.005 & 0.614\,$\pm$\,0.039 & 0.525\,$\pm$\,0.026 & 0.394\,$\pm$\,0.019 & 0.682\,$\pm$\,0.009 & 0.618\,$\pm$\,0.008 \\
+    & LogReg: age + RNFLT & 0.602\,$\pm$\,0.014 & 0.462\,$\pm$\,0.102 & 0.732\,$\pm$\,0.049 & 0.540\,$\pm$\,0.058 & 0.629\,$\pm$\,0.052 & 0.606\,$\pm$\,0.004 \\
+\midrule
+VFI & ResNet-18        & 0.514\,$\pm$\,0.025 & 0.403\,$\pm$\,0.115 & 0.588\,$\pm$\,0.094 & 0.428\,$\pm$\,0.108 & 0.520\,$\pm$\,0.056 & 0.529\,$\pm$\,0.027 \\
+    & EfficientNet-B0  & \textbf{0.557}\,$\pm$\,0.025 & 0.434\,$\pm$\,0.075 & 0.658\,$\pm$\,0.076 & 0.591\,$\pm$\,0.024 & 0.529\,$\pm$\,0.026 & 0.561\,$\pm$\,0.036 \\
+    & DenseNet-121     & 0.546\,$\pm$\,0.071 & 0.372\,$\pm$\,0.141 & 0.695\,$\pm$\,0.068 & 0.453\,$\pm$\,0.108 & 0.586\,$\pm$\,0.128 & 0.555\,$\pm$\,0.050 \\
+    & ViT-S/16         & 0.499\,$\pm$\,0.029 & 0.395\,$\pm$\,0.070 & 0.641\,$\pm$\,0.020 & 0.451\,$\pm$\,0.065 & 0.522\,$\pm$\,0.020 & 0.502\,$\pm$\,0.039 \\
+    & LogReg: age      & 0.563\,$\pm$\,0.011 & 0.535\,$\pm$\,0.116 & 0.533\,$\pm$\,0.082 & 0.436\,$\pm$\,0.032 & 0.705\,$\pm$\,0.011 & 0.561\,$\pm$\,0.011 \\
+    & LogReg: age + RNFLT & 0.516\,$\pm$\,0.024 & 0.434\,$\pm$\,0.082 & 0.575\,$\pm$\,0.022 & 0.373\,$\pm$\,0.015 & 0.637\,$\pm$\,0.058 & 0.516\,$\pm$\,0.018 \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[height=4.3cm]{roc_curves_progression_md.png}\hspace{0.6cm}
+  \includegraphics[height=4.3cm]{group_auc_progression_md.png}
+  \caption{MD progression. Left: pooled out-of-fold ROC curves (3 seeds pooled). Right: overall and per-group AUC
+  (mean\,$\pm$\,std over seeds); dashed line = chance.}
+  \label{fig:results}
+\end{figure*}
+
+\textbf{Results.} Table~\ref{tab:results} and Fig.~\ref{fig:results} summarise the benchmark.
+(1) \emph{All image models are only modestly above chance.} For MD progression, EfficientNet-B0 (0.578) and
+DenseNet-121 (0.575) are best, ResNet-18 follows (0.559) and ViT-S/16 is lowest (0.541); the gaps between the
+three CNNs are within about one standard deviation across seeds. VFI progression is harder still (0.50 to 0.56).
+(2) \emph{CNNs beat the Transformer.} ViT-S has the fewest image-specific inductive biases and the most
+parameters (22M); with ${\sim}340$ training maps and ${\sim}30$ positive cases per fold it underfits the signal
+and is at chance for VFI.
+(3) \emph{Simple baselines are as good.} Age alone gives 0.606 AUC for MD progression, and adding regional mean
+thickness does not improve it. None of the deep models exceeds these baselines, which indicates that a single
+baseline RNFLT map carries little information about future VF progression beyond what age provides, at least at
+this sample size.
+(4) \emph{Sensitivity/specificity.} At validation-selected thresholds the models operate around 0.41 to 0.50
+sensitivity and 0.65 to 0.67 specificity, with large variation across seeds because each threshold is fitted to
+only ${\sim}5$ validation positives.
+(5) \emph{Group-wise AUC.} Asian-group AUCs are numerically the highest for every CNN (0.60 to 0.65), and Black-group
+AUCs are lowest for ViT-S (0.46). These differences should not be over-interpreted: with 5 Asian and 7 Black
+positive patients, one patient moves the group AUC by 0.1 to 0.2, and the seed-to-seed standard
+deviations (up to 0.15) are as large as the gaps between groups.
+\textbf{Comparison with prior work.} Luo et al.~\cite{luo2023harvard} report single-split (400/100) supervised
+AUCs on the released 500-patient data ranging from 0.55 (EfficientNet) to 0.92 (ViT) for MD fast progression.
+Their test set contains roughly two positive cases (accuracy 0.98 and F1 0.49 for every model), so those numbers
+are highly variable; their label prevalence (2.6\%) also differs from that of the GDP500 file we used (8.8\%),
+so the definitions may not be identical. Our cross-validated, multi-seed estimates are lower but considerably
+more stable, and show that the ranking of architectures is not reliable at this sample size.
+
+\section{Conclusions}
+We benchmarked ResNet-18, EfficientNet-B0, DenseNet-121 and ViT-S/16 for forecasting glaucoma progression from a
+single baseline RNFLT map on GDP500, using a leakage-free, race-and-label-stratified cross-validation protocol.
+The main take-away is that \emph{this task is close to the limit of what 500 baseline maps support}: the best
+models (EfficientNet-B0, DenseNet-121) reach only ${\approx}0.58$ AUC for MD progression, the CNNs are not
+separable from each other within seed variance, the Vision Transformer is weakest, and none of them beats a
+logistic regression on age. A pipeline sanity check (0.97 AUC on a visible target) rules out implementation
+errors. Per-group AUCs are reported as required but are dominated by sampling noise because there are only 5 to 8
+positive Asian and Black patients. Strengths of our study are the unbiased evaluation and the honest
+uncertainty estimates; its weakness is that we did not exploit additional information. Future work:
+(i) fuse demographics (age) and visual-field data with the map, which Luo et al.\ found helpful;
+(ii) self-supervised or semi-supervised pretraining on the unlabeled Harvard-GDP maps instead of ImageNet;
+(iii) use longitudinal RNFLT sequences rather than one baseline scan; and
+(iv) fairness-aware training and confidence intervals (e.g.\ bootstrapping) once more minority-group data are
+available.
+
+\small
+\begin{thebibliography}{9}
+\bibitem{luo2023harvard} Y.~Luo, M.~Shi, Y.~Tian, T.~Elze, M.~Wang. Harvard Glaucoma Detection and Progression:
+A Multimodal Multitask Dataset and Generalization-Reinforced Semi-Supervised Learning. \emph{ICCV}, 2023.
+\bibitem{tham2014global} Y.-C.~Tham et al. Global prevalence of glaucoma and projections of glaucoma burden through
+2040: a systematic review and meta-analysis. \emph{Ophthalmology}, 2014.
+\bibitem{christopher2018rnfl} M.~Christopher et al. Retinal nerve fiber layer features identified by unsupervised
+machine learning on optical coherence tomography scans predict glaucoma progression. \emph{IOVS},
+59(7):2748-2756, 2018.
+\bibitem{he2016deep} K.~He, X.~Zhang, S.~Ren, J.~Sun. Deep residual learning for image recognition. \emph{CVPR}, 2016.
+\bibitem{huang2017densely} G.~Huang, Z.~Liu, L.~van~der~Maaten, K.~Q.~Weinberger. Densely connected convolutional
+networks. \emph{CVPR}, 2017.
+\bibitem{tan2019efficientnet} M.~Tan, Q.~V.~Le. EfficientNet: Rethinking model scaling for convolutional neural
+networks. \emph{ICML}, 2019.
+\bibitem{dosovitskiy2021image} A.~Dosovitskiy et al. An image is worth 16x16 words: Transformers for image
+recognition at scale. \emph{ICLR}, 2021.
+\bibitem{deng2009imagenet} J.~Deng et al. ImageNet: A large-scale hierarchical image database. \emph{CVPR}, 2009.
+\bibitem{wightman2019timm} R.~Wightman. PyTorch Image Models. GitHub repository, 2019.
+\end{thebibliography}
+\end{document}

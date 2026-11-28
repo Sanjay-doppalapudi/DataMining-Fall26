@@ -1,0 +1,10 @@
+.venv/
+data/
+logs/
+__pycache__/
+*.pt
+results/sweep/
+oof_predictions.csv
+report/*.zip
+submission/
+*.npy
